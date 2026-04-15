@@ -1,0 +1,9 @@
+gcloud firestore indexes composite create --collection-group=matches --field-config=field-path=player1Id,order=ascending --field-config=field-path=createdAt,order=descending --project=test-pro-t && \
+gcloud firestore indexes composite create --collection-group=matches --field-config=field-path=player2Id,order=ascending --field-config=field-path=createdAt,order=descending --project=test-pro-t && \
+gcloud firestore indexes composite create --collection-group=training_sessions --field-config=field-path=userId,order=ascending --field-config=field-path=createdAt,order=descending --project=test-pro-t && \
+gcloud firestore indexes composite create --collection-group=journal_entries --field-config=field-path=userId,order=ascending --field-config=field-path=createdAt,order=descending --project=test-pro-t && \
+gcloud firestore indexes composite create --collection-group=conversations --field-config=field-path=participants,array-config=contains --field-config=field-path=lastMessageAt,order=descending --project=test-pro-t && \
+gcloud firestore indexes composite create --collection-group=challenges --field-config=field-path=toId,order=ascending --field-config=field-path=createdAt,order=descending --project=test-pro-t && \
+gcloud firestore indexes composite create --collection-group=challenges --field-config=field-path=fromId,order=ascending --field-config=field-path=createdAt,order=descending --project=test-pro-t && \
+gcloud firestore indexes composite create --collection-group=challenges --field-config=field-path=toId,order=ascending --field-config=field-path=status,order=ascending --project=test-pro-t && \
+gcloud firestore indexes composite create --collection-group=challenges --field-config=field-path=fromId,order=ascending --field-config=field-path=status,order=ascending --project=test-pro-t
