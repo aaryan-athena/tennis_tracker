@@ -23,7 +23,72 @@ import { db } from "./firebase";
 
 export type PlayerLevel = "Beginner" | "Intermediate" | "Advanced" | "Professional";
 export type MatchStatus = "pending" | "confirmed" | "rejected";
-export type TrainingType = "hitting" | "gym" | "cardio" | "serve" | "footwork" | "match-play";
+export type TrainingType = "hitting" | "gym" | "cardio" | "serve" | "footwork" | "match-play" | "custom";
+
+// ─── Detailed Sub-types ───────────────────────────────────────────────────────
+
+export interface SleepDetails {
+  quality?: number;      // 1-10
+  duration?: number;     // hours
+  timing?: string;       // bedtime e.g. "22:30"
+}
+
+export interface DietDetails {
+  nutrition?: number;        // 1-10
+  hydration?: number;        // 1-10
+  timeBeforeMatch?: number;  // hours
+  mealsBeforeMatch?: number;
+  snacksBeforeMatch?: number;
+}
+
+export interface WarmUpDetails {
+  stretchingDuration?: number;      // minutes
+  physicalWarmUpDuration?: number;  // minutes
+  recovery?: string;
+}
+
+export interface HittingDetails {
+  forehand: { topspin?: boolean; slice?: boolean; baseline?: boolean; shortBall?: boolean };
+  backhand: { topspin?: boolean; slice?: boolean; baseline?: boolean; shortBall?: boolean };
+  serve: {
+    flat?: { t?: boolean; wide?: boolean; body?: boolean };
+    slice?: { adCourt?: boolean; deuceCourt?: boolean };
+    kick?: { t?: boolean; wide?: boolean; body?: boolean };
+  };
+  volley: {
+    forehand?: { dropVolley?: boolean; deepVolley?: boolean };
+    backhand?: { dropVolley?: boolean; deepVolley?: boolean };
+  };
+  movement: {
+    lateral?: boolean; crossover?: boolean; forwardSprint?: boolean;
+    recovery?: boolean; atNet?: boolean; splitStep?: boolean;
+  };
+  mental: { happiness?: boolean; anger?: boolean; frustration?: boolean; pressurePoints?: boolean };
+}
+
+export interface GymDetails {
+  cardioLength?: number;          // minutes
+  weightTrainingLength?: number;  // minutes
+  upperBody?: { biceps?: boolean; triceps?: boolean; chest?: boolean; shoulders?: boolean };
+  lowerBody?: { calves?: boolean; quads?: boolean; glutes?: boolean; hamstrings?: boolean };
+  fullBody?: boolean;
+  cardioTypes?: { running?: boolean; cycling?: boolean; skiMachine?: boolean; rowing?: boolean };
+  difficulty?: number;  // 1-10
+}
+
+export interface CustomActivityCategory {
+  name: string;
+  subCategories: string[];
+}
+
+export interface CustomActivityType {
+  id?: string;
+  userId: string;
+  name: string;
+  categories: CustomActivityCategory[];
+  trackDifficulty: boolean;
+  createdAt?: Timestamp;
+}
 
 export interface UserProfile {
   uid: string;
@@ -74,22 +139,32 @@ export interface TrainingSession {
   id?: string;
   userId: string;
   type: TrainingType;
-  duration: number; // minutes
+  duration: number;           // minutes
   notes?: string;
-  date: string; // ISO date string
+  date: string;               // ISO date string
+  hittingDetails?: HittingDetails;
+  gymDetails?: GymDetails;
+  customTypeId?: string;
+  customTypeName?: string;
+  difficulty?: number;        // 1-10 (for custom types)
+  linkedJournalEntryId?: string;
   createdAt?: Timestamp;
 }
 
 export interface JournalEntry {
   id?: string;
   userId: string;
-  sleep: number; // 1-10
-  diet: number; // 1-10
+  sleep: number;        // 1-10 summary
+  diet: number;         // 1-10 summary
   conditioning: number; // 1-10
-  mental: number; // 1-10
+  mental: number;       // 1-10
   notes?: string;
   tags: string[];
-  date: string; // ISO date string
+  date: string;         // ISO date string
+  sleepDetails?: SleepDetails;
+  dietDetails?: DietDetails;
+  warmUpDetails?: WarmUpDetails;
+  linkedActivityIds?: string[];
   createdAt?: Timestamp;
 }
 
@@ -248,6 +323,14 @@ export async function rejectMatch(matchId: string): Promise<void> {
   });
 }
 
+export async function updateMatchNotes(matchId: string, notes: string): Promise<void> {
+  await updateDoc(doc(db, "matches", matchId), { notes });
+}
+
+export async function deleteMatch(matchId: string): Promise<void> {
+  await deleteDoc(doc(db, "matches", matchId));
+}
+
 /** Reset a disputed match back to pending with corrected score/winner. */
 export async function resubmitMatch(
   matchId: string,
@@ -303,8 +386,14 @@ export async function logTrainingSession(session: Omit<TrainingSession, "id">): 
     ...session,
     createdAt: serverTimestamp(),
   });
-  // Update streak for training too
   await updateStreakAfterMatch(session.userId);
+
+  // Auto-link to journal entry for the same date if one exists
+  const journalMatches = await getJournalEntriesForDate(session.userId, session.date);
+  if (journalMatches.length > 0) {
+    await linkActivityToJournal(ref.id, journalMatches[0].id!);
+  }
+
   return ref.id;
 }
 
@@ -338,6 +427,64 @@ export async function getUserJournalEntries(uid: string): Promise<JournalEntry[]
   );
   const snap = await getDocs(q);
   return snap.docs.map((d) => ({ id: d.id, ...d.data() } as JournalEntry));
+}
+
+export async function updateJournalEntry(id: string, data: Partial<JournalEntry>): Promise<void> {
+  await updateDoc(doc(db, "journal_entries", id), data);
+}
+
+export async function deleteJournalEntry(id: string): Promise<void> {
+  await deleteDoc(doc(db, "journal_entries", id));
+}
+
+export async function updateTrainingSession(id: string, data: Partial<TrainingSession>): Promise<void> {
+  await updateDoc(doc(db, "training_sessions", id), data);
+}
+
+export async function deleteTrainingSession(id: string): Promise<void> {
+  await deleteDoc(doc(db, "training_sessions", id));
+}
+
+export async function getJournalEntriesForDate(userId: string, date: string): Promise<JournalEntry[]> {
+  const q = query(
+    collection(db, "journal_entries"),
+    where("userId", "==", userId),
+    where("date", "==", date)
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() } as JournalEntry));
+}
+
+export async function linkActivityToJournal(
+  activityId: string,
+  journalEntryId: string
+): Promise<void> {
+  await Promise.all([
+    updateDoc(doc(db, "training_sessions", activityId), { linkedJournalEntryId: journalEntryId }),
+    updateDoc(doc(db, "journal_entries", journalEntryId), { linkedActivityIds: arrayUnion(activityId) }),
+  ]);
+}
+
+export async function createCustomActivityType(data: Omit<CustomActivityType, "id">): Promise<string> {
+  const ref = await addDoc(collection(db, "custom_activity_types"), {
+    ...data,
+    createdAt: serverTimestamp(),
+  });
+  return ref.id;
+}
+
+export async function getUserCustomActivityTypes(userId: string): Promise<CustomActivityType[]> {
+  const q = query(
+    collection(db, "custom_activity_types"),
+    where("userId", "==", userId),
+    orderBy("createdAt", "desc")
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() } as CustomActivityType));
+}
+
+export async function deleteCustomActivityType(id: string): Promise<void> {
+  await deleteDoc(doc(db, "custom_activity_types", id));
 }
 
 // ─── Chat / Messaging ─────────────────────────────────────────────────────────
